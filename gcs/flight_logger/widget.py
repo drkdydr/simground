@@ -2,7 +2,7 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt
 
 from PySide6.QtWidgets import (
     QGroupBox,
@@ -14,10 +14,14 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QLabel,
     QPushButton,
-    QComboBox
+    QComboBox,
+    QCheckBox,
+    QSplitter
 )
 
 from gcs.flight_logger.logger import FlightLogger
+
+from gcs.flight_logger.charts import FlightCharts
 
 
 class FlightLogWidget(QGroupBox):
@@ -57,9 +61,12 @@ class FlightLogWidget(QGroupBox):
 
         self.refresh_button = QPushButton("Refresh")
 
+        self.chart_toggle = QCheckBox("Charts")
+
         controls.addWidget(self.source)
         controls.addWidget(self.flight_selector)
         controls.addWidget(self.refresh_button)
+        controls.addWidget(self.chart_toggle)
         controls.addStretch()
 
         layout.addLayout(controls)
@@ -96,7 +103,21 @@ class FlightLogWidget(QGroupBox):
             QHeaderView.ResizeMode.ResizeToContents
         )
 
-        layout.addWidget(self.table)
+        self.charts = FlightCharts()
+
+        self.content_splitter = QSplitter(
+            Qt.Orientation.Vertical
+        )
+
+        self.content_splitter.addWidget(self.table)
+
+        self.content_splitter.addWidget(self.charts)
+
+        self.content_splitter.setChildrenCollapsible(False)
+
+        self.charts.hide()
+
+        layout.addWidget(self.content_splitter, 1)
 
         self.info = QLabel()
 
@@ -114,6 +135,10 @@ class FlightLogWidget(QGroupBox):
 
         self.flight_selector.currentIndexChanged.connect(
             self.refresh
+        )
+
+        self.chart_toggle.toggled.connect(
+            self.toggle_charts
         )
 
         # Automatic refresh
@@ -134,6 +159,7 @@ class FlightLogWidget(QGroupBox):
         self.last_flights = None
 
         self.table.setRowCount(0)
+        self.charts.update_flight(None, [])
 
         self.update_flights([])
 
@@ -187,6 +213,7 @@ class FlightLogWidget(QGroupBox):
 
         self.last_flights = flights
 
+
     def refresh(self):
 
         db_path = Path(self.source.currentData())
@@ -200,9 +227,14 @@ class FlightLogWidget(QGroupBox):
 
             self.table.setRowCount(0)
 
+            self.charts.update_flight(None, [])
+
             self.info.setText("No flight records found.")
 
             return
+
+        selected_session = None
+        chart_records = []
 
         try:
 
@@ -215,10 +247,31 @@ class FlightLogWidget(QGroupBox):
 
             selected_flight = self.flight_selector.currentData()
 
-            records = self.logger.read_recent(
-                flight_id=selected_flight,
-                limit=200
-            )
+            if (
+                self.chart_toggle.isChecked()
+                and selected_flight is not None
+            ):
+
+                for flight in flights:
+
+                    if flight["id"] == selected_flight:
+
+                        selected_session = flight
+
+                        break
+
+                chart_records = self.logger.read_flight(
+                    selected_flight
+                )
+
+                records = chart_records[-200:]
+
+            else:
+
+                records = self.logger.read_recent(
+                    flight_id=selected_flight,
+                    limit=200
+                )
 
         except (sqlite3.Error, OSError) as error:
 
@@ -251,7 +304,23 @@ class FlightLogWidget(QGroupBox):
 
             self.last_records = records
 
+        if self.chart_toggle.isChecked():
+
+            self.charts.update_flight(
+                selected_session,
+                chart_records
+            )
+
         self.info.setText(
             f"Showing {len(records)} latest records | Auto-refresh ON"
         )
+    
+    def toggle_charts(self, checked):
+
+        self.charts.setVisible(checked)
+
+        if checked:
+            self.content_splitter.setSizes([200, 500])
+
+        self.refresh()
 

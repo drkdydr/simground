@@ -196,3 +196,14 @@ class FlightLogger:
 
             return records
 
+    def read_flight(self, flight_id):
+
+        with closing(self.connect()) as conn:
+
+            cursor = conn.execute("""
+                SELECT * FROM telemetry
+                WHERE flight_id = ?
+                ORDER BY id
+            """, (flight_id,))
+
+            return [dict(row) for row in cursor]
