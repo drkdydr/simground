@@ -1,5 +1,8 @@
+
 import sqlite3
 from pathlib import Path
+
+from PySide6.QtCore import QTimer
 
 from PySide6.QtWidgets import (
     QGroupBox,
@@ -19,8 +22,16 @@ from gcs.flight_logger.logger import FlightLogger
 
 class FlightLogWidget(QGroupBox):
 
-    def __init__(self):
+    def __init__(self, log_dir="logs", refresh_ms=1000):
+
         super().__init__("Flight Logs")
+
+        self.log_dir = Path(log_dir)
+
+        self.logger = None
+
+        self.last_records = None
+        self.last_flights = None
 
         layout = QVBoxLayout(self)
 
@@ -29,17 +40,26 @@ class FlightLogWidget(QGroupBox):
         self.source = QComboBox()
 
         self.source.addItem(
-            "Demo logs", "logs/demo.db"
+            "Demo logs",
+            str(self.log_dir / "demo.db")
         )
 
         self.source.addItem(
-            "Flight logs", "logs/flight.db"
+            "Flight logs",
+            str(self.log_dir / "flight.db")
         )
 
-        refresh_button = QPushButton("Refresh")
+        self.flight_selector = QComboBox()
+
+        self.flight_selector.addItem(
+            "All records", None
+        )
+
+        self.refresh_button = QPushButton("Refresh")
 
         controls.addWidget(self.source)
-        controls.addWidget(refresh_button)
+        controls.addWidget(self.flight_selector)
+        controls.addWidget(self.refresh_button)
         controls.addStretch()
 
         layout.addLayout(controls)
@@ -48,6 +68,7 @@ class FlightLogWidget(QGroupBox):
 
         self.columns = [
             ("ID", "id"),
+            ("Flight ID", "flight_id"),
             ("Time (UTC)", "recorded_at"),
             ("Connected", "connected"),
             ("Latitude", "latitude"),
@@ -57,13 +78,13 @@ class FlightLogWidget(QGroupBox):
             ("Battery (%)", "battery_percent")
         ]
 
-        self.table.setColumnCount(len(self.columns))
+        self.table.setColumnCount(
+            len(self.columns)
+        )
 
-        headers = [
+        self.table.setHorizontalHeaderLabels([
             title for title, key in self.columns
-        ]
-
-        self.table.setHorizontalHeaderLabels(headers)
+        ])
 
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
@@ -78,53 +99,159 @@ class FlightLogWidget(QGroupBox):
         layout.addWidget(self.table)
 
         self.info = QLabel()
+
         layout.addWidget(self.info)
 
-        refresh_button.clicked.connect(self.refresh)
-        self.source.currentIndexChanged.connect(self.refresh)
+        # Signals
+
+        self.refresh_button.clicked.connect(
+            self.refresh
+        )
+
+        self.source.currentIndexChanged.connect(
+            self.change_source
+        )
+
+        self.flight_selector.currentIndexChanged.connect(
+            self.refresh
+        )
+
+        # Automatic refresh
+
+        self.timer = QTimer(self)
+
+        self.timer.timeout.connect(self.refresh)
+
+        self.timer.start(refresh_ms)
 
         self.refresh()
 
-    def refresh(self):
+    def change_source(self):
+
+        self.logger = None
+
+        self.last_records = None
+        self.last_flights = None
 
         self.table.setRowCount(0)
+
+        self.update_flights([])
+
+        self.refresh()
+
+    def update_flights(self, flights):
+
+        if flights == self.last_flights:
+            return
+
+        selected_id = self.flight_selector.currentData()
+
+        previous_state = self.flight_selector.blockSignals(
+            True
+        )
+
+        self.flight_selector.clear()
+
+        self.flight_selector.addItem(
+            "All records", None
+        )
+
+        for flight in flights:
+
+            flight_id = flight["id"]
+
+            name = flight["name"]
+
+            status = (
+                "Unfinished"
+                if flight["ended_at"] is None
+                else "Ended"
+            )
+
+            self.flight_selector.addItem(
+                f"#{flight_id} - {name} ({status})",
+                flight_id
+            )
+
+        index = self.flight_selector.findData(
+            selected_id
+        )
+
+        self.flight_selector.setCurrentIndex(
+            max(index, 0)
+        )
+
+        self.flight_selector.blockSignals(
+            previous_state
+        )
+
+        self.last_flights = flights
+
+    def refresh(self):
 
         db_path = Path(self.source.currentData())
 
         if not db_path.is_file():
+
+            self.logger = None
+            self.last_records = None
+
+            self.update_flights([])
+
+            self.table.setRowCount(0)
+
             self.info.setText("No flight records found.")
+
             return
 
         try:
-            logger = FlightLogger(db_path)
-            records = logger.read_all()
+
+            if self.logger is None:
+                self.logger = FlightLogger(db_path)
+
+            flights = self.logger.read_flights()
+
+            self.update_flights(flights)
+
+            selected_flight = self.flight_selector.currentData()
+
+            records = self.logger.read_recent(
+                flight_id=selected_flight,
+                limit=200
+            )
 
         except (sqlite3.Error, OSError) as error:
+
             self.info.setText(f"Database error: {error}")
+
             return
 
-        visible_records = records[-200:]
+        if records != self.last_records:
 
-        self.table.setRowCount(len(visible_records))
+            self.table.setRowCount(len(records))
 
-        for row_index, record in enumerate(visible_records):
+            for row_index, record in enumerate(records):
 
-            for column_index, (_, key) in enumerate(self.columns):
+                for column_index, (_, key) in enumerate(
+                    self.columns
+                ):
 
-                value = record[key]
+                    value = record[key]
 
-                if value is None:
-                    value = "-"
+                    if value is None:
+                        value = "-"
 
-                item = QTableWidgetItem(str(value))
+                    item = QTableWidgetItem(str(value))
 
-                self.table.setItem(
-                    row_index,
-                    column_index,
-                    item
-                )
+                    self.table.setItem(
+                        row_index,
+                        column_index,
+                        item
+                    )
+
+            self.last_records = records
 
         self.info.setText(
-            f"Showing {len(visible_records)} "
-            f"of {len(records)} records"
+            f"Showing {len(records)} latest records | Auto-refresh ON"
         )
+

@@ -1,34 +1,44 @@
+
 import time
 
 from gcs.core.models import TelemetryData
 from gcs.flight_logger.logger import FlightLogger
 
+
 def main():
 
     logger = FlightLogger("logs/demo.db")
 
-    for i in range(5):
+    flight_id = logger.start_flight("Demo Flight")
 
-        data = TelemetryData(
-            connected=True,
-            latitude=39.92,
-            longitude=32.85,
-            altitude_m=i * 10,
-            ground_speed_mps=i * 2,
-            battery_percent=100 - i
-        )
+    print(f"Flight {flight_id} started")
 
-        logger.save(data)
+    try:
 
-        print("Saved:", data.altitude_m, "m")
+        for i in range(5):
 
-        time.sleep(1)
+            data = TelemetryData(
+                connected=True,
+                latitude=39.92,
+                longitude=32.85,
+                altitude_m=i * 10,
+                ground_speed_mps=i * 2,
+                battery_percent=100 - i
+            )
 
-    print("\nFlight records:")
+            logger.save(data)
 
-    for row in logger.read_all():
-        print(row)
+            print("Saved:", data.altitude_m, "m")
+
+            time.sleep(1)
+
+    finally:
+
+        logger.end_flight()
+
+        print(f"Flight {flight_id} ended")
 
 
 if __name__ == "__main__":
     main()
+
