@@ -1,3 +1,5 @@
+import platform
+platform.system = lambda: "Linux"
 import time
 from pymavlink import mavutil
 drone=mavutil.mavlink_connection("udpout:127.0.0.1:14550")
