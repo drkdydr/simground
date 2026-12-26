@@ -1,6 +1,8 @@
 
 from pathlib import Path
 
+from gcs.telemetry.reader import TelemetryReader
+from gcs.video.widget import VideoWidget
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QPixmap, QIcon, QShortcut, QKeySequence
 
@@ -64,6 +66,13 @@ class ExpandablePanel(QFrame):
 
 
 class MainWindow(QMainWindow):
+
+    @Slot(str)
+    def show_telemetry_error(self, message):
+
+        self.connection_label.setText(
+            f"Telemetry error: {message}"
+        )
 
     def __init__(self):
         super().__init__()
@@ -248,19 +257,7 @@ class MainWindow(QMainWindow):
         # LIVE CAMERA
         # ==========================
 
-        self.video_panel = QWidget()
-
-        self.video_layout = QVBoxLayout(
-            self.video_panel
-        )
-
-        video_placeholder = QLabel("No video signal")
-
-        video_placeholder.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
-        self.video_layout.addWidget(video_placeholder)
+        self.video_panel = VideoWidget(port=5600)
 
         video_container = self.create_panel(
             "Live Camera", self.video_panel
@@ -393,6 +390,21 @@ class MainWindow(QMainWindow):
         )
 
         self.statusBar().showMessage("Disconnected")
+
+        self.telemetry_reader = TelemetryReader(
+            connection_string="udpin:127.0.0.1:14550",
+            parent=self
+        )
+
+        self.telemetry_reader.telemetry_updated.connect(
+            self.update_telemetry
+        )
+
+        self.telemetry_reader.error_occurred.connect(
+            self.show_telemetry_error
+        )
+
+        self.telemetry_reader.start()
 
         # ==========================
         # APPEARANCE
